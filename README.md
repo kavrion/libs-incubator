@@ -2,10 +2,10 @@
 
 Repositorio para código **complejo, independiente de la capa del kernel y
 reutilizable** que conviene desarrollar y testear aislado antes de decidir si
-se promociona a [`kavrion/kernel-libs`](https://github.com/kavrion/kernel-libs)
+se promociona a [`kavrion/libs`](https://github.com/kavrion/libs)
 o a un repositorio propio.
 
-Este repo es el vivero; la biblioteca estable vive en `kernel-libs`. La
+Este repo (`kavrion/libs-incubator`) es el vivero; la biblioteca estable vive en `kavrion/libs` (`repos/libs`, crate `kernel-libs`). La
 promoción se hace cuando la API madura y el código deja de cambiar con el
 kernel.
 
@@ -29,7 +29,7 @@ Candidatos:
 |---|---|---|
 | `ext4-ro` | parser ext4 read-only y escritura acotada sin journal para rootfs Arch (F3) | implementado, host-testeado e integrado en `kernel-fs` |
 | `free-list-alloc` | allocator de bins por tamaño sobre arena estática para el heap del stub UEFI/kernel | implementado, host-testeado e integrado en el stub (arena de 512 MiB) |
-| `kma` | parser/validador de módulos Kavrion | promovido a `kavrion/kernel-libs/kma` (38 tests; cargador KMA-M0..M3 en `kernel-core`) |
+| `kma` | parser/validador de módulos Kavrion | promovido a `kavrion/libs/kma` (38 tests; cargador KMA-M0..M3 en `kernel-core`) |
 | `9p-codec` | protocolo 9p/virtio-fs | pendiente |
 | `acpi-aml` | AML/namespace de ACPI | pendiente |
 | `virtio-queue` | geometría/validación de virtqueues | pendiente |
