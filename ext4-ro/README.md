@@ -242,13 +242,13 @@ Rechazado con error tipado:
 
 ## Integracion en el kernel (F3)
 
-- `kernel-fs/src/block.rs` define `BlockDevice` (`Send + Sync`, 512 bytes por
-  bloque) y `kernel-fs/src/ext4_fs.rs` lo adapta a este crate mediante
+- `repos/fs/src/block.rs` define `BlockDevice` (`Send + Sync`, 512 bytes por
+  bloque) y `repos/fs/src/ext4_fs.rs` lo adapta a este crate mediante
   `Ext4Device` (lectura y `WritableBlockDevice` cuando el bloque lo soporta).
-- `kernel/src/virtio_blk.rs` implementa `VirtioBlockDevice`, que trocea las
+- `repos/services/src/virtio_blk.rs` implementa `VirtioBlockDevice`, que trocea las
   peticiones en bloques de 4 KiB con búfer bulk opcional de hasta 1 MiB y
   valida rango/overflow.
-- `kernel-fs/src/ext4_fs/inode.rs` mantiene el `MountContext` por montaje y
+- `repos/fs/src/ext4_fs/inode.rs` mantiene el `MountContext` por montaje y
   `lookup` consulta/llena `dir_cache.rs` usando `readdir_inode(ino)`;
   `ext4_fs/inode_cache.rs` comparte `InodeSlot` con referencias `Weak` y
   `ext4_fs/meta.rs` contiene helpers puros (merge de modo, tiempos, `dev_t` y
@@ -260,7 +260,7 @@ Rechazado con error tipado:
   mediante `set_inode_*`/`set_xattr`: `mode`/`owner`/tiempos sobreviven a
   remontajes y los setters devuelven `EROFS` en montajes de solo lectura. Los
   nanosegundos no se persisten (segundos).
-- Los smokes `kernel-tests/qemu/ext4-smoke.py` y `ext4-rw-smoke.py` usan
+- Los smokes `repos/tests/qemu/ext4-smoke.py` y `ext4-rw-smoke.py` usan
   imagenes reales creadas con `mkfs.ext4`; el primero verifica `ls /mnt` y
   `cat /mnt/hello.txt` y el segundo ejercita create/write/mkdir/rename/append/
   truncate/hard link/symlink/unlink/rmdir con verificacion `e2fsck -fn`.

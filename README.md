@@ -17,7 +17,7 @@ Reglas:
   `GPL-3.0-or-later OR LicenseRef-Kavrion-Commercial`.
 - `no_std` fuera de tests; `std` permitido en tests host.
 - Sin dependencias de `kernel`, `kernel-core` ni hardware. Como mucho
-  `kernel-abi` si es un contrato compartido.
+  `kavrion-abi` si es un contrato compartido.
 - Tests host obligatorios; fuzzing cuando aplique.
 - Puede usarse standalone o como miembro del workspace del kernel en
   `libs/<nombre>`; al estabilizarse se decide su promoción.
@@ -27,9 +27,9 @@ Candidatos:
 
 | Librería | Uso | Estado |
 |---|---|---|
-| `ext4-ro` | parser ext4 read-only y escritura acotada sin journal para rootfs Arch (F3) | implementado, host-testeado e integrado en `kernel-fs` |
+| `ext4-ro` | parser ext4 read-only y escritura acotada sin journal para rootfs Arch (F3) | implementado, host-testeado e integrado en `repos/fs` (`kernel-fs`) |
 | `free-list-alloc` | allocator de bins por tamaño sobre arena estática para el heap del stub UEFI/kernel | implementado, host-testeado e integrado en el stub (arena de 512 MiB) |
-| `kma` | parser/validador de módulos Kavrion | promovido a `kavrion/libs/kma` (38 tests; cargador KMA-M0..M3 en `kernel-core`) |
+| `kma` | parser/validador de módulos Kavrion | promovido a `repos/libs/kma` (38 tests; cargador KMA-M0..M3 en `kernel-core`) |
 | `9p-codec` | protocolo 9p/virtio-fs | pendiente |
 | `acpi-aml` | AML/namespace de ACPI | pendiente |
 | `virtio-queue` | geometría/validación de virtqueues | pendiente |

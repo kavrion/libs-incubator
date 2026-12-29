@@ -170,7 +170,7 @@ directorios htree reales creados con `e2fsck -fyD`.
 
 ## Integracion actual en kernel-fs y pendientes
 
-`kernel-fs/src/ext4_fs.rs` ya conecta esta API con el VFS: `Ext4Device`
+`repos/fs/src/ext4_fs.rs` ya conecta esta API con el VFS: `Ext4Device`
 implementa `WritableBlockDevice` sobre virtio-blk (con flush/barrier), el
 adaptador monta la raiz, traduce `lookup`/`readdir`/`read`/`write`/`create`/
 `mkdir`/`unlink`/`rmdir`/`symlink`/`hard_link`/`rename`/`truncate`/`mknod` y
