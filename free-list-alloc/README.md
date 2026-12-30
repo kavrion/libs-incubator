@@ -98,6 +98,13 @@ Tamano total, padding y direcciones se calculan con `checked_add`/
   siendo responsabilidad del llamante (`unsafe`); no hay registro de
   asignaciones.
 
+## Actualización 2026-12-30
+
+El allocator está integrado en el stub UEFI y el kernel; la optimización de
+bins exactos/logarítmicos y listas dobles O(1) (free-list ~2.06x medida) quedó
+validada con **15 tests** (+1 ignorado) en el workspace y el doble build ISO
+reproducible `final5`/`final6`. La API pública no cambia.
+
 ## Tests
 
 ```bash
