@@ -83,6 +83,8 @@ const EXACT_BINS: usize = 512;
 /// Logarithmic bins for larger blocks.
 const LARGE_BINS: usize = 16;
 const BIN_COUNT: usize = EXACT_BINS + LARGE_BINS;
+/// One summary bit per non-empty size bin.
+const SUMMARY_WORDS: usize = BIN_COUNT.div_ceil(64);
 
 fn bin_for_size(size: usize) -> usize {
     let units = size / BLOCK_ALIGN;
@@ -136,6 +138,7 @@ impl InitError {
 pub struct FreeListAllocator {
     bins: [usize; BIN_COUNT],
     tails: [usize; BIN_COUNT],
+    summary: [u64; SUMMARY_WORDS],
     arena_start: usize,
     arena_end: usize,
     initialized: bool,
@@ -147,6 +150,7 @@ impl FreeListAllocator {
         Self {
             bins: [0; BIN_COUNT],
             tails: [0; BIN_COUNT],
+            summary: [0; SUMMARY_WORDS],
             arena_start: 0,
             arena_end: 0,
             initialized: false,
@@ -195,6 +199,7 @@ impl FreeListAllocator {
         let bin = bin_for_size(len);
         self.bins[bin] = start;
         self.tails[bin] = start;
+        self.summary[bin / 64] |= 1u64 << (bin % 64);
         self.initialized = true;
         Ok(())
     }
@@ -210,75 +215,94 @@ impl FreeListAllocator {
         }
         let min_need = align_up(HEADER_SIZE.checked_add(size)?, BLOCK_ALIGN)?;
         let first_bin = bin_for_size(min_need);
-        for bin in first_bin..BIN_COUNT {
-            let mut current = self.bins[bin];
-            while current != 0 {
-                if !self.valid_header(current) {
-                    return None;
-                }
-                // SAFETY: `valid_header` checked the address and header bounds.
-                let block = unsafe { self.read_header(current) };
-                if block.state() != STATE_FREE
-                    || block.size() < MIN_BLOCK_SIZE
-                    || block.size() % BLOCK_ALIGN != 0
-                {
-                    return None;
-                }
-                let block_end = match current.checked_add(block.size()) {
-                    Some(end) if end <= self.arena_end => end,
-                    _ => return None,
-                };
-                let next = block.link;
-                let payload = align_up(current.checked_add(HEADER_SIZE)?, align)?;
-                let need = align_up(
-                    payload.checked_sub(current)?.checked_add(size)?,
-                    BLOCK_ALIGN,
-                )?;
-                if need <= block.size() {
-                    let remaining = block.size() - need;
-                    // SAFETY: `current` came from the free list bin.
-                    unsafe { self.unlink_node(current) };
-
-                    let (allocated_size, tail) = if remaining >= MIN_BLOCK_SIZE {
-                        (need, Some((current + need, remaining)))
-                    } else {
-                        (block.size(), None)
+        let mut word_index = first_bin / 64;
+        let mut first_bit = first_bin % 64;
+        loop {
+            let mut word = self.summary[word_index] & (!0u64 << first_bit);
+            while word != 0 {
+                let bit = word.trailing_zeros() as usize;
+                let bin = word_index * 64 + bit;
+                let mut current = self.bins[bin];
+                while current != 0 {
+                    if !self.valid_header(current) {
+                        return None;
+                    }
+                    // SAFETY: `valid_header` checked the address and header bounds.
+                    let block = unsafe { self.read_header(current) };
+                    if block.state() != STATE_FREE
+                        || block.size() < MIN_BLOCK_SIZE
+                        || block.size() % BLOCK_ALIGN != 0
+                    {
+                        return None;
+                    }
+                    let block_end = match current.checked_add(block.size()) {
+                        Some(end) if end <= self.arena_end => end,
+                        _ => return None,
                     };
-                    // SAFETY: `current` is a valid block inside the arena.
-                    unsafe {
-                        self.write_header(
-                            current,
-                            allocated_size,
-                            block.prev_size,
-                            STATE_ALLOCATED,
-                            0,
-                        );
-                    }
-                    if let Some((tail_addr, tail_size)) = tail {
-                        // SAFETY: the tail starts at the 16-byte multiple `need`
-                        // inside the old free block.
-                        unsafe {
-                            self.write_header(tail_addr, tail_size, allocated_size, STATE_FREE, 0);
-                        }
-                        if block_end < self.arena_end {
-                            // SAFETY: `block_end` is the next block header.
-                            unsafe { self.set_prev_size(block_end, tail_size) };
-                        }
-                        // SAFETY: the tail is a free block not linked yet.
-                        unsafe { self.insert_free(tail_addr) };
-                    } else if block_end < self.arena_end {
-                        // SAFETY: `block_end` is the next block header.
-                        unsafe { self.set_prev_size(block_end, allocated_size) };
-                    }
+                    let next = block.link;
+                    let payload = align_up(current.checked_add(HEADER_SIZE)?, align)?;
+                    let need = align_up(
+                        payload.checked_sub(current)?.checked_add(size)?,
+                        BLOCK_ALIGN,
+                    )?;
+                    if need <= block.size() {
+                        let remaining = block.size() - need;
+                        // SAFETY: `current` came from the free list bin.
+                        unsafe { self.unlink_node(current) };
 
-                    let token_addr = payload - size_of::<usize>();
-                    // SAFETY: the token lies between the header and the payload
-                    // and is aligned to `usize`.
-                    unsafe { ptr::write(token_addr as *mut usize, current ^ BACKREF_MAGIC) };
-                    return NonNull::new(payload as *mut u8);
+                        let (allocated_size, tail) = if remaining >= MIN_BLOCK_SIZE {
+                            (need, Some((current + need, remaining)))
+                        } else {
+                            (block.size(), None)
+                        };
+                        // SAFETY: `current` is a valid block inside the arena.
+                        unsafe {
+                            self.write_header(
+                                current,
+                                allocated_size,
+                                block.prev_size,
+                                STATE_ALLOCATED,
+                                0,
+                            );
+                        }
+                        if let Some((tail_addr, tail_size)) = tail {
+                            // SAFETY: the tail starts at the 16-byte multiple `need`
+                            // inside the old free block.
+                            unsafe {
+                                self.write_header(
+                                    tail_addr,
+                                    tail_size,
+                                    allocated_size,
+                                    STATE_FREE,
+                                    0,
+                                );
+                            }
+                            if block_end < self.arena_end {
+                                // SAFETY: `block_end` is the next block header.
+                                unsafe { self.set_prev_size(block_end, tail_size) };
+                            }
+                            // SAFETY: the tail is a free block not linked yet.
+                            unsafe { self.insert_free(tail_addr) };
+                        } else if block_end < self.arena_end {
+                            // SAFETY: `block_end` is the next block header.
+                            unsafe { self.set_prev_size(block_end, allocated_size) };
+                        }
+
+                        let token_addr = payload - size_of::<usize>();
+                        // SAFETY: the token lies between the header and the payload
+                        // and is aligned to `usize`.
+                        unsafe { ptr::write(token_addr as *mut usize, current ^ BACKREF_MAGIC) };
+                        return NonNull::new(payload as *mut u8);
+                    }
+                    current = next;
                 }
-                current = next;
+                word &= word - 1;
             }
+            word_index += 1;
+            if word_index >= SUMMARY_WORDS {
+                break;
+            }
+            first_bit = 0;
         }
         None
     }
@@ -585,6 +609,9 @@ impl FreeListAllocator {
             unsafe { self.write_free_prev(next, prev) };
         } else {
             self.tails[bin] = prev;
+            if prev == 0 {
+                self.summary[bin / 64] &= !(1u64 << (bin % 64));
+            }
         }
         // SAFETY: `target` is a linked free block.
         unsafe {
@@ -612,6 +639,7 @@ impl FreeListAllocator {
             unsafe { self.set_link(tail, addr) };
         } else {
             self.bins[bin] = addr;
+            self.summary[bin / 64] |= 1u64 << (bin % 64);
         }
         self.tails[bin] = addr;
     }
@@ -624,3 +652,133 @@ fn align_up(value: usize, align: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod perf_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::alloc::{Layout, alloc_zeroed};
+    use std::time::Instant;
+
+    fn leak_arena(size: usize) -> &'static mut [u8] {
+        let layout = Layout::from_size_align(size, ARENA_ALIGN).unwrap();
+        // SAFETY: the layout is valid and the leaked arena is test-owned.
+        let ptr = unsafe { alloc_zeroed(layout) };
+        assert!(!ptr.is_null());
+        // SAFETY: `ptr` is non-null, zeroed and valid for `size` bytes.
+        unsafe { core::slice::from_raw_parts_mut(ptr, size) }
+    }
+
+    #[test]
+    #[ignore = "manual performance benchmark"]
+    fn perf_mixed_alloc_free_1m() {
+        let sizes = [32usize, 64, 128, 512, 1024, 2048, 4096, 8192];
+        let mut samples = [0u128; 3];
+        let mut checksum = 0usize;
+        for sample in &mut samples {
+            let arena = leak_arena(4 * 1024 * 1024);
+            let mut allocator = FreeListAllocator::empty();
+            // SAFETY: the leaked arena is static and exclusively owned here.
+            unsafe { allocator.init(arena) }.unwrap();
+            let mut live: Vec<Option<NonNull<u8>>> = vec![None; 64];
+            let mut seed = 0x1234_5678_9abc_def0u64;
+            let start = Instant::now();
+            for _ in 0..1_000_000usize {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                let slot = ((seed >> 32) as usize) % live.len();
+                if let Some(ptr) = live[slot].take() {
+                    // SAFETY: the slot held a live allocation.
+                    unsafe { allocator.dealloc(ptr.as_ptr()) };
+                    checksum = checksum.wrapping_add(1);
+                } else {
+                    let size = sizes[((seed >> 20) as usize) % sizes.len()];
+                    let ptr = allocator.alloc(size, 16).unwrap();
+                    live[slot] = Some(ptr);
+                    checksum = checksum.wrapping_add(size);
+                }
+            }
+            *sample = start.elapsed().as_nanos();
+            for ptr in live.into_iter().flatten() {
+                // SAFETY: each remaining slot is a live allocation.
+                unsafe { allocator.dealloc(ptr.as_ptr()) };
+            }
+        }
+        samples.sort_unstable();
+        assert_ne!(checksum, 0);
+        println!(
+            "perf_mixed_alloc_free_1m median_ns={} samples={:?}",
+            samples[1], samples
+        );
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use std::alloc::{Layout, alloc_zeroed};
+
+    fn test_allocator(size: usize) -> FreeListAllocator {
+        let layout = Layout::from_size_align(size, ARENA_ALIGN).unwrap();
+        // SAFETY: the layout is valid and the leaked arena is test-owned.
+        let ptr = unsafe { alloc_zeroed(layout) };
+        assert!(!ptr.is_null());
+        // SAFETY: `ptr` is non-null, zeroed and valid for `size` bytes.
+        let arena = unsafe { core::slice::from_raw_parts_mut(ptr, size) };
+        let mut allocator = FreeListAllocator::empty();
+        // SAFETY: the leaked arena is static and exclusively owned here.
+        unsafe { allocator.init(arena) }.unwrap();
+        allocator
+    }
+
+    fn assert_summary_matches_bins(allocator: &FreeListAllocator) {
+        for bin in 0..BIN_COUNT {
+            let occupied = allocator.bins[bin] != 0;
+            assert_eq!(
+                allocator.tails[bin] != 0,
+                occupied,
+                "tail mismatch bin {bin}"
+            );
+            let bit = allocator.summary[bin / 64] & (1u64 << (bin % 64)) != 0;
+            assert_eq!(bit, occupied, "summary mismatch bin {bin}");
+        }
+    }
+
+    #[test]
+    fn summary_tracks_sparse_bins_and_clears_on_empty() {
+        let mut allocator = test_allocator(512 * 1024);
+        assert_summary_matches_bins(&allocator);
+        let small = allocator.alloc(32, 16).unwrap();
+        let large = allocator.alloc(4096, 16).unwrap();
+        let medium = allocator.alloc(300, 16).unwrap();
+        assert_summary_matches_bins(&allocator);
+        // SAFETY: each pointer is a live allocation and is freed once.
+        unsafe {
+            allocator.dealloc(large.as_ptr());
+            allocator.dealloc(small.as_ptr());
+            allocator.dealloc(medium.as_ptr());
+        }
+        assert_summary_matches_bins(&allocator);
+        assert_eq!(allocator.free_bytes(), allocator.arena_len());
+
+        // Allocate only from a high bin and make sure lower empty words are
+        // skipped without changing first-fit behavior.
+        let high = allocator.alloc(8192, 16).unwrap();
+        assert!(allocator.bins[0] == 0);
+        assert_eq!(
+            allocator
+                .summary
+                .iter()
+                .map(|word| word.count_ones())
+                .sum::<u32>(),
+            1
+        );
+        // SAFETY: `high` is a live allocation.
+        unsafe { allocator.dealloc(high.as_ptr()) };
+        assert_summary_matches_bins(&allocator);
+    }
+}
